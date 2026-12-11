@@ -11,10 +11,6 @@ sudo bash install.sh /mnt/pt  # 可选：指定其他已有挂载点
 
 脚本适用于新机，不迁移种子，也不重新分区或格式化。qBittorrent 以专用账户运行，直接把文件下载到挂载点（默认 `/PT/`）。未完成和已完成的文件使用同一个目录，完成后不搬移。必要时，脚本通过 ACL 给专用账户授予挂载点写入权限。传入端口为 `55000`。重复执行会保留已生成的 qBittorrent 配置，请使用同一个挂载点。
 
-WebUI 默认仅监听本机。请在电脑上通过 SSH 转发访问：
+新装完成后，命令行会显示 WebUI 地址、账号 `admin` 和随机密码。直接在浏览器打开 `http://服务器IP:8080/`，无需 SSH 转发。服务器防火墙和云安全组需要允许你的设备访问 TCP 8080。重新运行安装脚本时，已有 WebUI 配置和密码会保留。
 
-```bash
-ssh -N -L 8080:127.0.0.1:8080 USER@SERVER
-```
-
-打开 [本机 WebUI](http://localhost:8080)，用户名为 `admin`。在服务器运行 `sudo journalctl -u seedbox-qbittorrent -b --no-pager` 查看首次启动生成的临时密码，登录后可修改密码。
+安装程序使用仓库内的 qBittorrent 构建和 BBRx 文件。请克隆整个私有仓库，或登录 GitHub 后下载并解压完整 ZIP，然后在仓库目录执行安装命令。Ubuntu 的 APT 软件源仍需可用。

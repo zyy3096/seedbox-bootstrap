@@ -6,6 +6,7 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 mount=/PT
 if (($#)); then mount=$1; fi
 mount=$(realpath -e -- "$mount") || die 'PT mount path does not exist.'
+vendor=$(dirname -- "$(realpath -e -- "$0")")/vendor
 [[ $mount =~ ^/[a-zA-Z0-9/_-]+$ && $mount != / ]] || die 'Invalid PT mount path.'
 . /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && $(uname -m) == x86_64 ]] ||
@@ -49,14 +50,11 @@ done
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export DEBIAN_FRONTEND=noninteractive
+(cd "$vendor" && sha256sum --check SHA256SUMS) || die 'Vendor files are missing or damaged. Clone the whole repository.'
 apt-get update
-apt-get install -y --no-install-recommends acl curl ca-certificates "linux-headers-$(uname -r)"
-qb_url='https://raw.githubusercontent.com/SAGIRIxr/Seedbox-Components-P/92e09e03ccba0c0b0d5f621b44a2c3b2221452d9/Torrent%20Clients/qBittorrent/x86_64/qBittorrent-5.0.5%20-%20libtorrent-v1.2.20%20-%20x64_v3/qbittorrent-nox'
-bbr_url='https://raw.githubusercontent.com/jerry048/Dedicated-Seedbox/a72ac50371d3b35f03d9a45d6fc27a51aaf8e9ad/lib/components/bbr/BBRInstall.sh'
-curl -fLsS --retry 3 "$qb_url" -o "$work/qb"
-chmod 755 "$work/qb"
+apt-get install -y --no-install-recommends acl curl ca-certificates python3 "linux-headers-$(uname -r)"
+install -m 755 "$vendor/qb/qbittorrent-nox" "$work/qb"
 [[ $("$work/qb" --version) == *'v5.0.5' ]] || die 'Unexpected qBittorrent version.'
-curl -fLsS --retry 3 "$bbr_url" -o "$work/bbr.sh"
 
 cat >/etc/systemd/system/seedbox-cpu-performance.service <<'UNIT'
 [Unit]
@@ -79,7 +77,7 @@ done
 if [[ $(sysctl -n net.ipv4.tcp_congestion_control) != bbrx ]] ||
    ! grep -qx tcp_bbrx /etc/modules-load.d/90-bbr-congestion-control.conf 2>/dev/null ||
    ! grep -qx 'net.ipv4.tcp_congestion_control = bbrx' /etc/sysctl.d/90-bbr-congestion-control.conf 2>/dev/null; then
-    bash "$work/bbr.sh" --algo bbrx
+    bash "$vendor/BBRInstall.sh" --algo bbrx --raw-base "$vendor"
 fi
 [[ $(sysctl -n net.ipv4.tcp_congestion_control) == bbrx ]] || die 'BBRx did not activate.'
 
@@ -100,7 +98,21 @@ fi
 runuser -u "$account" -- test -w "$mount" &&
     runuser -u "$account" -- test -x "$mount" || die "$account cannot access $mount"
 conf="$state/config/qBittorrent/qBittorrent.conf"
+pending=/etc/seedbox-qbittorrent.initial-password
+web_password=
 if [[ ! -e $conf ]]; then
+    web_password=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
+    web_hash=$(python3 -c '
+import base64
+import hashlib
+import secrets
+import sys
+
+password = sys.stdin.buffer.readline().rstrip(b"\n")
+salt = secrets.token_bytes(16)
+key = hashlib.pbkdf2_hmac("sha512", password, salt, 100000, dklen=64)
+print((base64.b64encode(salt) + b":" + base64.b64encode(key)).decode("ascii"))
+' <<< "$web_password")
     cat >"$work/qb.conf" <<CONFIG
 [Application]
 MemoryWorkingSetLimit=10240
@@ -112,10 +124,15 @@ Session\\Port=55000
 [LegalNotice]
 Accepted=true
 [Preferences]
-WebUI\\Address=127.0.0.1
+WebUI\\Address=0.0.0.0
 WebUI\\Port=8080
+WebUI\\Username=admin
+WebUI\\Password_PBKDF2="@ByteArray($web_hash)"
 CONFIG
+    printf '%s\n' "$web_password" >"$pending"
     install -m 600 -o "$account" -g "$account" "$work/qb.conf" "$conf"
+elif [[ -f $pending ]]; then
+    read -r web_password <"$pending"
 fi
 cat >"/etc/systemd/system/$unit" <<UNIT
 [Unit]
@@ -142,6 +159,27 @@ for ((attempt=0; attempt<20; attempt++)); do
     if systemctl is-active --quiet "$unit" &&
        curl -fsS --max-time 2 http://127.0.0.1:8080/ >/dev/null; then
         printf 'Ready: qBittorrent 5.0.5, BBRx, and CPU performance mode.\n'
+        if [[ -n $web_password ]]; then
+            python3 -c '
+import sys
+import urllib.parse
+import urllib.request
+
+base = "http://127.0.0.1:8080"
+data = urllib.parse.urlencode({"username": "admin", "password": sys.stdin.readline().rstrip("\n")})
+request = urllib.request.Request(base + "/api/v2/auth/login", data.encode(), {"Referer": base + "/"})
+with urllib.request.urlopen(request, timeout=5) as response:
+    if response.read().strip() != b"Ok.":
+        sys.exit("WebUI rejected the generated password.")
+' <<< "$web_password"
+            web_host=$(ip -4 route get 1.1.1.1 2>/dev/null |
+                awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}') || web_host=
+            printf 'WebUI: http://%s:8080/\nUsername: admin\nPassword: %s\n' \
+                "${web_host:-SERVER_IP}" "$web_password"
+            rm -f -- "$pending"
+        else
+            printf 'Existing WebUI settings and credentials were preserved.\n'
+        fi
         exit 0
     fi
     sleep 1
