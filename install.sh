@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 umask 077
 die() { printf '%s\n' "$*" >&2; exit 1; }
-[[ $EUID == 0 && $# -le 1 ]] || die 'Usage: sudo bash install.sh [/mnt/data]'
-mount=/mnt/data
+[[ $EUID == 0 && $# -le 1 ]] || die 'Usage: sudo bash install.sh [/PT]'
+mount=/PT
 if (($#)); then mount=$1; fi
 mount=$(realpath -e -- "$mount") || die 'PT mount path does not exist.'
 [[ $mount =~ ^/[a-zA-Z0-9/_-]+$ && $mount != / ]] || die 'Invalid PT mount path.'
@@ -50,7 +50,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends curl ca-certificates "linux-headers-$(uname -r)"
+apt-get install -y --no-install-recommends acl curl ca-certificates "linux-headers-$(uname -r)"
 qb_url='https://raw.githubusercontent.com/SAGIRIxr/Seedbox-Components-P/92e09e03ccba0c0b0d5f621b44a2c3b2221452d9/Torrent%20Clients/qBittorrent/x86_64/qBittorrent-5.0.5%20-%20libtorrent-v1.2.20%20-%20x64_v3/qbittorrent-nox'
 bbr_url='https://raw.githubusercontent.com/jerry048/Dedicated-Seedbox/a72ac50371d3b35f03d9a45d6fc27a51aaf8e9ad/lib/components/bbr/BBRInstall.sh'
 curl -fLsS --retry 3 "$qb_url" -o "$work/qb"
@@ -92,18 +92,21 @@ if ! cmp -s "$work/qb" "$binary"; then
     mv -f "$binary.new" "$binary"
 fi
 install -d -m 750 -o "$account" -g "$account" "$state" "$state/config" "$state/config/qBittorrent"
-downloads="$mount/seedbox-downloads"
-if [[ ! -e $downloads ]]; then
-    install -d -m 750 -o "$account" -g "$account" "$downloads"
+if ! runuser -u "$account" -- test -w "$mount" ||
+   ! runuser -u "$account" -- test -x "$mount"; then
+    setfacl -m "u:$account:rwx" -- "$mount" ||
+        die "Grant $account write and traverse access to $mount."
 fi
-runuser -u "$account" -- test -w "$downloads" || die "$account cannot write $downloads"
+runuser -u "$account" -- test -w "$mount" &&
+    runuser -u "$account" -- test -x "$mount" || die "$account cannot access $mount"
 conf="$state/config/qBittorrent/qBittorrent.conf"
 if [[ ! -e $conf ]]; then
     cat >"$work/qb.conf" <<CONFIG
 [Application]
 MemoryWorkingSetLimit=10240
 [BitTorrent]
-Session\\DefaultSavePath=$downloads/
+Session\\DefaultSavePath=$mount/
+Session\\TempPathEnabled=false
 Session\\DiskCacheSize=10240
 Session\\Port=55000
 [LegalNotice]
