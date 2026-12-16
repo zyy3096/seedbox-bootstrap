@@ -10,9 +10,7 @@ vendor=$(dirname -- "$(realpath -e -- "$0")")/vendor
 [[ $mount =~ ^/[a-zA-Z0-9/_-]+$ && $mount != / ]] || die 'Invalid PT mount path.'
 . /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && $(uname -m) == x86_64 ]] ||
-    die 'Ubuntu 24.04 x86-64-v3 is required.'
-/lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v3 (supported' >/dev/null ||
-    die 'CPU does not support x86-64-v3.'
+    die 'Ubuntu 24.04 x86_64 is required.'
 exec 9>/run/lock/seedbox-bootstrap.lock
 flock -n 9 || die 'Another install is running.'
 
@@ -20,11 +18,19 @@ unit=seedbox-qbittorrent.service
 account=seedbox-qb
 state=/var/lib/seedbox-qbittorrent
 binary=/usr/local/lib/seedbox/qbittorrent-nox
-systemctl list-unit-files '*qbittorrent*' --no-legend |
-    awk -v unit="$unit" '$1 != unit && $1 ~ /\.service$/ {found=1} END {exit found}' ||
-    die 'Existing qBittorrent service detected. Use this installer on a fresh system.'
-if pgrep -x qbittorrent-nox >/dev/null && ! systemctl is-active --quiet "$unit"; then
-    die 'Existing qBittorrent process detected.'
+reuse_qb=false
+other_qb_units=$(systemctl list-unit-files '*qbittorrent*' --no-legend --no-pager |
+    awk -v unit="$unit" '$1 != unit && $1 ~ /\.service$/ {print $1}')
+if [[ -n $other_qb_units ]]; then
+    reuse_qb=true
+    printf 'Using the existing qBittorrent service configuration:\n%s\n' "$other_qb_units"
+elif pgrep -x qbittorrent-nox >/dev/null && ! systemctl is-active --quiet "$unit"; then
+    reuse_qb=true
+    printf 'Using the existing qBittorrent process.\n'
+fi
+if [[ $reuse_qb == false ]]; then
+    /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v3 (supported' >/dev/null ||
+        die 'CPU does not support x86-64-v3.'
 fi
 source_dev=$(findmnt -n --mountpoint "$mount" -o SOURCE) || die "Mount $mount first."
 findmnt --fstab --mountpoint "$mount" >/dev/null || die "Register $mount in /etc/fstab."
@@ -51,10 +57,18 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export DEBIAN_FRONTEND=noninteractive
 (cd "$vendor" && sha256sum --check SHA256SUMS) || die 'Vendor files are missing or damaged. Clone the whole repository.'
+packages=(ca-certificates "linux-headers-$(uname -r)")
+if [[ $reuse_qb == false ]]; then
+    packages+=(acl curl python3)
+else
+    export NEEDRESTART_SUSPEND=1
+fi
 apt-get update
-apt-get install -y --no-install-recommends acl curl ca-certificates python3 "linux-headers-$(uname -r)"
-install -m 755 "$vendor/qb/qbittorrent-nox" "$work/qb"
-[[ $("$work/qb" --version) == *'v5.0.5' ]] || die 'Unexpected qBittorrent version.'
+apt-get install -y --no-install-recommends "${packages[@]}"
+if [[ $reuse_qb == false ]]; then
+    install -m 755 "$vendor/qb/qbittorrent-nox" "$work/qb"
+    [[ $("$work/qb" --version) == *'v5.0.5' ]] || die 'Unexpected qBittorrent version.'
+fi
 
 cat >/etc/systemd/system/seedbox-cpu-performance.service <<'UNIT'
 [Unit]
@@ -80,6 +94,11 @@ if [[ $(sysctl -n net.ipv4.tcp_congestion_control) != bbrx ]] ||
     bash "$vendor/BBRInstall.sh" --algo bbrx --raw-base "$vendor"
 fi
 [[ $(sysctl -n net.ipv4.tcp_congestion_control) == bbrx ]] || die 'BBRx did not activate.'
+
+if [[ $reuse_qb == true ]]; then
+    printf 'Ready: PT alignment verified, CPU performance mode and BBRx enabled. Existing qBittorrent retained.\n'
+    exit 0
+fi
 
 if ! id "$account" >/dev/null 2>&1; then
     useradd --system --user-group --home-dir "$state" --shell /usr/sbin/nologin "$account"
