@@ -4,6 +4,8 @@
 
 脚本持久化 CPU 性能模式，检查 PT 分区和软件 RAID 的 4 KiB 对齐，安装 qBittorrent 5.0.5 / libtorrent 1.2.20 / x64_v3，设置 10240 MiB 缓存，并用 Jerry 的安装器启用 BBRx。
 
+仓库已公开。服务器装好 `git` 后，可以直接克隆并安装，无需登录 GitHub。
+
 ```bash
 bash -c 'git clone https://github.com/zyy3096/seedbox-bootstrap.git && cd seedbox-bootstrap && sudo bash install.sh'
 ```
@@ -12,4 +14,4 @@ bash -c 'git clone https://github.com/zyy3096/seedbox-bootstrap.git && cd seedbo
 
 新装完成后，命令行会显示 WebUI 地址、账号 `admin` 和随机密码。直接在浏览器打开 `http://服务器IP:8080/`，无需 SSH 转发。服务器防火墙和云安全组需要允许你的设备访问 TCP 8080。重新运行安装脚本时，已有 WebUI 配置和密码会保留。
 
-安装程序使用仓库内的 qBittorrent 构建和 BBRx 文件。请克隆整个私有仓库，或登录 GitHub 后下载并解压完整 ZIP，然后在仓库目录执行安装命令。Ubuntu 的 APT 软件源仍需可用。
+安装程序会校验仓库内的 qBittorrent 构建和 BBRx 文件。也可以下载完整 ZIP，在服务器解压后到解压目录运行 `sudo bash install.sh`。Ubuntu 的 APT 软件源仍需可用。

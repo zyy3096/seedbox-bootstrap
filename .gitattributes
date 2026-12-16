@@ -1,3 +1,4 @@
 *.sh text eol=lf
+vendor/SHA256SUMS text eol=lf
 vendor/bbrx/* text eol=lf
 vendor/qb/qbittorrent-nox binary
