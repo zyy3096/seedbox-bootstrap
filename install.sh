@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
+trap 'printf "Seedbox Bootstrap failed at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 die() { printf '%s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 && $# -le 1 ]] || die 'Usage: sudo bash install.sh [/PT]'
+printf 'Starting Seedbox Bootstrap preflight.\n'
 mount=/PT
 if (($#)); then mount=$1; fi
 mount=$(realpath -e -- "$mount") || die 'PT mount path does not exist.'
@@ -19,8 +21,9 @@ account=seedbox-qb
 state=/var/lib/seedbox-qbittorrent
 binary=/usr/local/lib/seedbox/qbittorrent-nox
 reuse_qb=false
-other_qb_units=$(systemctl list-unit-files '*qbittorrent*' --no-legend --no-pager |
-    awk -v unit="$unit" '$1 != unit && $1 ~ /\.service$/ {print $1}')
+service_units=$(systemctl list-unit-files --type=service --no-legend --no-pager) ||
+    die 'Could not list systemd services.'
+other_qb_units=$(awk -v unit="$unit" '$1 != unit && tolower($1) ~ /qbittorrent.*\.service$/ {print $1}' <<< "$service_units")
 if [[ -n $other_qb_units ]]; then
     reuse_qb=true
     printf 'Using the existing qBittorrent service configuration:\n%s\n' "$other_qb_units"
